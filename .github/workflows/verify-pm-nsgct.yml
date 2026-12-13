@@ -1,0 +1,47 @@
+name: Verify mediastinal study description
+on:
+  push:
+    branches: [ci/validate-mediastinal-description]
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      # The validator matches cbioportal-core's validateData.py at the commit
+      # it prints on its first line.
+      IMAGE: cbioportal/cbioportal-go:sha-638e601
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 096c88d0afd804e937799d1c12f864a972e37365
+          fetch-depth: 2
+          lfs: false
+      - name: Verify revision and scope of metadata change
+        run: |
+          test "$(git rev-parse HEAD)" = "096c88d0afd804e937799d1c12f864a972e37365"
+          test "$(git diff --name-only HEAD^ HEAD)" = public/gct_msk_2020/meta_study.txt
+          python - <<'PYTHON'
+          from pathlib import Path
+          import subprocess
+          path = 'public/gct_msk_2020/meta_study.txt'
+          before = subprocess.check_output(['git','show','HEAD^:'+path], text=True)
+          after = Path(path).read_text()
+          fields = lambda s: dict(line.split(': ', 1) for line in s.splitlines())
+          assert fields(before).keys() == fields(after).keys()
+          assert [k for k,v in fields(after).items() if v != fields(before)[k]] == ['description']
+          assert 'primary mediastinal nonseminomatous germ cell tumors' in fields(after)['description']
+          PYTHON
+      - name: Validate changed studies
+        run: |
+          docker pull -q "$IMAGE"
+          .github/scripts/validate_changed_studies_go.sh HEAD^1
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: validation-reports
+          path: validation-reports/
+          if-no-files-found: ignore
